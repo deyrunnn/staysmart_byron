@@ -1,4 +1,6 @@
 // Small fetch helper for the internal FastAPI backend. All routes start with /api.
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
+
 let token = localStorage.getItem("ssb_token") || "";
 export const setToken = (t) => {
   token = t || "";
@@ -7,7 +9,7 @@ export const setToken = (t) => {
 export const hasToken = () => !!token;
 
 async function call(path, { method = "GET", body, raw } = {}) {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}/api${path}`, {
     method,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -65,7 +67,7 @@ export const api = {
   addListing: (b) => call("/listings", { method: "POST", body: b }),
   editListing: (id, b) => call(`/listings/${id}`, { method: "PUT", body: b }),
   deleteListing: (id) => call(`/listings/${id}`, { method: "DELETE" }),
-  exportUrl: (f) => `/listings/export${qs(f)}`,
+  exportUrl: (f) => `${API_BASE}/api/listings/export${qs(f)}`,
   bookings: (f) => call(`/bookings${qs(f)}`),
   booking: (id) => call(`/bookings/${id}`),
   addBooking: (b) => call("/bookings", { method: "POST", body: b }),

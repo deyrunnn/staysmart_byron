@@ -15,8 +15,13 @@ import db, ml, analytics, importer, bookings
 from analytics import clean
 
 app = FastAPI(title="StaySmart Byron API")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                   allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.on_event("startup")
@@ -128,7 +133,6 @@ def coverage(u=Depends(user)):
     return clean(ml.coverage())
 
 
-
 def filters(neighbourhood: str = "", room_type: str = "", snapshot: str = "", price_min: str = "", price_max: str = ""):
     return {"neighbourhood": neighbourhood, "room_type": room_type, "snapshot": snapshot,
             "price_min": price_min, "price_max": price_max}
@@ -200,7 +204,7 @@ def list_listings(neighbourhood: str = "", room_type: str = "", source: str = ""
     sort = sort if sort in SORTABLE else "id"
     order = "ASC" if order.lower() == "asc" else "DESC"
     w, a = where(neighbourhood, room_type, source, snapshot, search, price_min, price_max)
-    total = db.q(f"SELECT COUNT(*) n FROM listings{w}", a, one=True)["n"]
+    total = (db.q(f"SELECT COUNT(*) n FROM listings{w}", a, one=True) or {}).get("n", 0)
     rows = db.q(f"SELECT id,{','.join(COLS)},source,dataset_version_id,created_at FROM listings{w} "
                 f"ORDER BY {sort} {order} LIMIT ? OFFSET ?", a + [page_size, (page - 1) * page_size])
     for r in rows:
@@ -538,7 +542,7 @@ def put_settings(b: SettingsIn, u=Depends(admin)):
 @app.get("/api/system")
 def system(u=Depends(user)):
     import sklearn, fastapi
-    c = lambda t: db.q(f"SELECT COUNT(*) n FROM {t}", one=True)["n"]
+    c = lambda t: (db.q(f"SELECT COUNT(*) n FROM {t}", one=True) or [{"n": 0}])[0]["n"]
     return {"python": sys.version.split()[0], "pandas": pd.__version__, "scikit_learn": sklearn.__version__,
             "fastapi": fastapi.__version__, "database": "SQLite", "db_file": os.path.basename(db.DB_PATH),
             "db_size_mb": round(os.path.getsize(db.DB_PATH) / 1e6, 2),
