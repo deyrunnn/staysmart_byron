@@ -5,8 +5,8 @@ import { Ctx } from "../lib/ctx";
 import Coverage from "../components/Coverage.jsx";
 import { PageHeader, Card, Section, Kpi, KpiGrid, Loading, useApi, BarCard, PieCard, LineCard, Table, Badge, StatusBadge, Notice, Tabs, TabPanel, Disclosure, ProgressBar, InfoTile, money, num, pct, when, whenDate } from "../components/ui.jsx";
 
-const TASKS = [["price", "Nightly price"], ["classification", "Minimum stay"], ["demand", "Seasonal demand"]];
-const keyMetric = (r) => (!r ? null : r.metrics.f1 != null ? `F1 ${r.metrics.f1.toFixed(2)}` : `R² ${r.metrics.r2.toFixed(2)}`);
+const TASKS = [["price", "Nightly price"], ["classification", "Minimum stay"]];
+const keyMetric = (r) => (!r ? null : r.metrics?.f1 != null ? `F1 ${r.metrics.f1.toFixed(2)}` : r.metrics?.r2 != null ? `R² ${r.metrics.r2.toFixed(2)}` : "Pre-trained");
 
 export default function Overview() {
   const { user, go, meta } = useContext(Ctx);
@@ -57,7 +57,7 @@ export default function Overview() {
             </div>
           </Card>
 
-          <Card title="Model readiness" right={<Badge tone={activeCount === 3 ? "green" : "amber"}>{activeCount} of 3 active</Badge>}>
+          <Card title="Model readiness" right={<Badge tone={activeCount === 2 ? "green" : "amber"}>{activeCount} of 2 active</Badge>}>
             <ul className="divide-y divide-line -my-1">
               {TASKS.map(([t, label]) => {
                 const r = stateOf(t);
@@ -65,14 +65,14 @@ export default function Overview() {
                   <li key={t} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-ink">{label}</div>
-                      <div className="text-xs text-muted truncate">{r ? `${r.algorithm} v${r.version} · ${keyMetric(r)}` : "Not trained yet"}</div>
+                      <div className="text-xs text-muted truncate">{r ? `${r.algorithm} v${r.version} · ${keyMetric(r)}` : "Not loaded"}</div>
                     </div>
                     {r ? <StatusBadge status={r.status} /> : <Badge>none</Badge>}
                   </li>
                 );
               })}
             </ul>
-            <button className="btn-ghost btn-sm mt-4" onClick={() => go(activeCount === 3 ? "performance" : "training")}>{activeCount === 3 ? "Review performance" : "Train and activate models"} <ArrowRight size={14} aria-hidden="true" /></button>
+            <button className="btn-ghost btn-sm mt-4" onClick={() => go("performance")}>Review performance <ArrowRight size={14} aria-hidden="true" /></button>
           </Card>
 
           <Card title="Known data limit" right={<Badge tone="amber">December</Badge>}>
@@ -119,7 +119,7 @@ export default function Overview() {
       <Section title="Recent activity">
         <Card>
           <Tabs label="Recent activity" value={tab} onChange={setTab} className="mb-4"
-            tabs={[{ id: "listings", label: "Listings" }, { id: "imports", label: "Imports" }, { id: "predictions", label: "Predictions" }, { id: "training", label: "Training" }]} />
+            tabs={[{ id: "listings", label: "Listings" }, { id: "imports", label: "Imports" }, { id: "predictions", label: "Predictions" }, { id: "training", label: "Models" }]} />
           {tab === "listings" && <TabPanel id="listings"><Table empty="No manual or imported listings yet" cols={[{ label: "Listing", key: "listing_id", render: (r) => <span className="font-mono text-xs break-all">{r.listing_id}</span> }, { label: "Area", key: "neighbourhood" }, { label: "Source", key: "source" }, { label: "Added", render: (r) => when(r.created_at) }]} rows={a.listings} /></TabPanel>}
           {tab === "imports" && <TabPanel id="imports"><Table empty="No imports yet" cols={[{ label: "File", key: "filename" }, { label: "Accepted", right: true, key: "accepted" }, { label: "Rejected", right: true, key: "rejected" }, { label: "When", render: (r) => when(r.created_at) }]} rows={a.imports} /></TabPanel>}
           {tab === "predictions" && <TabPanel id="predictions"><Table empty="No predictions yet" cols={[{ label: "Task", key: "task" }, { label: "Status", mobile: "badge", render: (r) => <StatusBadge status={r.status} /> }, { label: "When", render: (r) => when(r.created_at) }]} rows={a.predictions} /></TabPanel>}

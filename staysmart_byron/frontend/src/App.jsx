@@ -14,14 +14,13 @@ import Bookings from "./pages/Bookings.jsx";
 import ManualEntry from "./pages/ManualEntry.jsx";
 import DatasetImport from "./pages/DatasetImport.jsx";
 import Master from "./pages/Master.jsx";
-import Training from "./pages/Training.jsx";
 import Performance from "./pages/Performance.jsx";
 import History from "./pages/History.jsx";
 import Settings from "./pages/Settings.jsx";
 
 const PAGES = { overview: Overview, market: Market, pricing: SmartPricing, minstay: MinStay, seasonal: Seasonal,
   listings: Listings, bookings: Bookings, entry: ManualEntry, import: DatasetImport, master: Master,
-  training: Training, performance: Performance, history: History, settings: Settings };
+  performance: Performance, history: History, settings: Settings };
 
 export default function App() {
   const [user, setUser] = useState(null);

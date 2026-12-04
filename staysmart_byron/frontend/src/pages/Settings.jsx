@@ -80,7 +80,7 @@ export default function Settings() {
         <Group icon={Server} title="System information" desc="Versions and record counts from the running application.">
           {!sys.data ? <Loading error={sys.error} /> : (
             <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
-              {[["Database", `${sys.data.database} (${sys.data.db_file}, ${sys.data.db_size_mb} MB)`], ["Python", sys.data.python], ["pandas", sys.data.pandas], ["scikit-learn", sys.data.scikit_learn], ["FastAPI", sys.data.fastapi],
+              {[["Database", `${sys.data.database} (${sys.data.db_name || sys.data.db_file || "connected"})`], ["Python", sys.data.python], ["pandas", sys.data.pandas], ["scikit-learn", sys.data.scikit_learn], ["FastAPI", sys.data.fastapi],
                 ...Object.entries(sys.data.counts).map(([k, v]) => [k.replaceAll("_", " "), num(v)])].map(([l, v]) => <InfoTile key={l} label={l} value={v} />)}
             </div>
           )}

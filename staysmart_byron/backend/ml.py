@@ -439,6 +439,8 @@ def predict(task, inp):
         if val is None or val == "":
             val = defaults.get(col, "")
         row[col] = str(val)
+        if col == 'neighbourhood_cleansed' and not row[col].upper().endswith('COUNCIL'):
+            row[col] = row[col].upper() + ' COUNCIL'
 
     warns = []
     for col in ALL_CAT_COLS:

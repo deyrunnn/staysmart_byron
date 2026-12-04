@@ -34,10 +34,16 @@ export default function ListingsTable({ master, refreshKey }) {
   const active = ["neighbourhood", "room_type", "source", "snapshot"].filter((k) => q[k]).length + (q.search ? 1 : 0);
   const clear = () => { setSearch(""); setQ(NO_Q); };
 
-  const th = (k, label) => {
+  const th = (k, label, align = "left") => {
     const on = q.sort === k;
     const Icon = !on ? ArrowUpDown : q.order === "asc" ? ArrowUp : ArrowDown;
-    return <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wide font-semibold hover:text-ink" onClick={() => sort(k)} aria-label={`Sort by ${label}`}>{label}<Icon size={12} className={on ? "text-coral" : ""} aria-hidden="true" /></button>;
+    const pos = align === "center" ? "justify-center w-full" : align === "right" ? "justify-end w-full" : "";
+    return (
+      <button type="button" className={`inline-flex items-center gap-1 uppercase tracking-wide font-semibold hover:text-ink ${pos}`} onClick={() => sort(k)} aria-label={`Sort by ${label}`}>
+        {label}
+        <Icon size={12} className={on ? "text-coral" : ""} aria-hidden="true" />
+      </button>
+    );
   };
 
   async function remove() {
@@ -59,10 +65,10 @@ export default function ListingsTable({ master, refreshKey }) {
     { label: "Source", mobile: "badge", header: th("source", "Source"), render: (r) => sourceBadge(r.source) },
     { label: "Neighbourhood", header: th("neighbourhood", "Area"), render: (r) => <div><div>{r.neighbourhood}</div><div className="text-xs text-muted">{r.room_type}</div></div>, cardRender: (r) => r.neighbourhood },
     { label: "Room type", mobile: "cardOnly", render: (r) => r.room_type },
-    { label: "Month", header: th("snapshot", "Month"), render: (r) => <span className="capitalize">{r.snapshot || "-"}</span> },
-    { label: "Nightly price", right: true, header: th("price", "Price"), render: (r) => money(r.price) },
-    { label: "Min nights", right: true, header: th("minimum_nights", "Min nights"), render: (r) => num(r.minimum_nights) },
-    { label: "Availability", right: true, header: th("availability_365", "Availability"), render: (r) => num(r.availability_365) },
+    { label: "Month", align: "center", header: th("snapshot", "Month", "center"), render: (r) => <div className="text-center capitalize">{r.snapshot || "-"}</div> },
+    { label: "Nightly price", align: "center", header: th("price", "Price", "center"), render: (r) => <div className="text-center">{money(r.price)}</div> },
+    { label: "Min nights", align: "center", header: th("minimum_nights", "Min nights", "center"), render: (r) => <div className="text-center">{num(r.minimum_nights)}</div> },
+    { label: "Availability", align: "center", header: th("availability_365", "Availability", "center"), render: (r) => <div className="text-center">{num(r.availability_365)}</div> },
     { label: "", render: (r) => (
         <div className="flex justify-end gap-0.5">
           <button type="button" title="View" aria-label={`View listing ${r.listing_id}`} onClick={() => setView(r)} className={iconBtn}><Eye size={16} /></button>

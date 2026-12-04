@@ -1,4 +1,4 @@
-import { LayoutDashboard, BarChart3, Tag, CalendarClock, Sun, Building2, BookOpen, PenSquare, Upload, Database, Cpu, Gauge, History, Settings } from "lucide-react";
+import { LayoutDashboard, BarChart3, Tag, CalendarClock, Sun, Building2, BookOpen, PenSquare, Upload, Database, Gauge, History, Settings } from "lucide-react";
 
 // Single source of truth for navigation: used by the sidebar, page headers and Settings.
 export const NAV = [
@@ -12,7 +12,7 @@ export const NAV = [
     { id: "entry", label: "Manual Data Entry", icon: PenSquare }, { id: "import", label: "Dataset Import", icon: Upload },
     { id: "master", label: "Master Dataset", icon: Database }] },
   { group: "Machine Learning", items: [
-    { id: "training", label: "Model Training", icon: Cpu }, { id: "performance", label: "Model Performance", icon: Gauge },
+    { id: "performance", label: "Model Performance", icon: Gauge },
     { id: "history", label: "Prediction History", icon: History }] },
   { group: "System", items: [{ id: "settings", label: "Settings", icon: Settings }] },
 ];

@@ -144,10 +144,10 @@ export default function DatasetImport() {
           <div className="text-center py-4">
             <div className="mx-auto h-14 w-14 rounded-full bg-emerald-100 text-emerald-700 inline-flex items-center justify-center"><CheckCircle2 size={30} aria-hidden="true" /></div>
             <h3 className="text-xl font-bold mt-3">Import complete</h3>
-            <p className="text-sm text-muted mt-1 max-w-md mx-auto">{num(done.accepted)} records were saved. Retrain the models from Model Training to use them.</p>
+            <p className="text-sm text-muted mt-1 max-w-md mx-auto">{num(done.accepted)} records were saved to the Master Dataset and analytics dashboards.</p>
             <div className="mt-5 flex flex-col sm:flex-row gap-2 justify-center">
               <button type="button" className="btn-ghost" onClick={() => download(`/import/${done.import_id}/report`, `validation_report_${done.import_id}.csv`)}><FileText size={16} aria-hidden="true" /> Download validation report</button>
-              <button type="button" className="btn-ghost" onClick={() => go("training")}>Go to Model Training</button>
+              <button type="button" className="btn-ghost" onClick={() => go("master")}>View Master Dataset</button>
               <button type="button" className="btn-primary" onClick={reset}>Import another file</button>
             </div>
           </div>

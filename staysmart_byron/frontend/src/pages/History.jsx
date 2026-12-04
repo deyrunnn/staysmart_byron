@@ -3,10 +3,10 @@ import { Tag, CalendarCheck, Sun, History as HistoryIcon, Download } from "lucid
 import api from "../lib/api";
 import { PageHeader, Card, Table, Dialog, Dl, Notice, Select, Field, FilterBar, SearchInput, Loading, Empty, StatusBadge, Badge, useApi, money, pct, when, num } from "../components/ui.jsx";
 
-const TASKS = { classification: "Minimum Stay", price: "Nightly Price", demand: "Seasonal Demand" };
+const TASKS = { classification: "Minimum Stay", price: "Nightly Price" };
 const human = (k) => k.replaceAll("_", " ");
-const summary = (r) => r.status !== "ok" ? "Blocked" : r.task === "price" ? money(r.result.price_aud) : r.task === "classification" ? r.result.label : pct(r.result.demand_estimate_pct);
-const inputText = (r) => `${r.inputs.neighbourhood}, ${r.inputs.accommodates} guests${r.inputs.snapshot && r.task !== "classification" ? `, ${r.inputs.snapshot}` : ""}`;
+const summary = (r) => r.status !== "ok" ? "Blocked" : r.task === "price" ? money(r.result.price_aud) : r.result.label;
+const inputText = (r) => `${r.inputs.neighbourhood_cleansed || r.inputs.neighbourhood}, ${r.inputs.accommodates} guests${r.inputs.snapshot_month ? `, month ${r.inputs.snapshot_month}` : r.inputs.snapshot ? `, ${r.inputs.snapshot}` : ""}`;
 
 export default function History() {
   const [task, setTask] = useState("");

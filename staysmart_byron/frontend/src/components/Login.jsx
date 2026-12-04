@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { MapPin, LogIn, Eye, EyeOff } from "lucide-react";
+import { LogIn, Eye, EyeOff } from "lucide-react";
 import api, { setToken } from "../lib/api";
 import { Notice, Spinner } from "./ui.jsx";
 
@@ -31,7 +31,11 @@ export default function Login({ onLogin }) {
       <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 min-h-dvh">
         <div className="flex flex-col justify-end lg:justify-center px-6 sm:px-14 lg:px-20 pt-[max(2rem,env(safe-area-inset-top))] pb-6 lg:py-10 text-white order-1">
           <div className="flex items-center gap-3 mb-5">
-            <div className="h-11 w-11 rounded-xl bg-coral flex items-center justify-center"><MapPin size={22} aria-hidden="true" /></div>
+            <img
+              src="/logo.png"
+              alt="StaySmart Byron"
+              className="h-11 w-11 rounded-xl object-contain shrink-0"
+            />
             <div className="text-xs font-semibold tracking-[0.16em] uppercase leading-snug">Northern Rivers<br className="sm:hidden" /> <span className="hidden sm:inline">· </span>New South Wales</div>
           </div>
           <h1 className="text-4xl sm:text-5xl font-bold leading-tight">StaySmart Byron</h1>

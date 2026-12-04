@@ -1,6 +1,5 @@
 // Small fetch helper for the internal FastAPI backend. All routes start with /api.
-const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 let token = localStorage.getItem("ssb_token") || "";
 export const setToken = (t) => {
   token = t || "";
@@ -67,7 +66,7 @@ export const api = {
   addListing: (b) => call("/listings", { method: "POST", body: b }),
   editListing: (id, b) => call(`/listings/${id}`, { method: "PUT", body: b }),
   deleteListing: (id) => call(`/listings/${id}`, { method: "DELETE" }),
-  exportUrl: (f) => `${API_BASE}/api/listings/export${qs(f)}`,
+  exportUrl: (f) => `/listings/export${qs(f)}`,
   bookings: (f) => call(`/bookings${qs(f)}`),
   booking: (id) => call(`/bookings/${id}`),
   addBooking: (b) => call("/bookings", { method: "POST", body: b }),
@@ -82,9 +81,6 @@ export const api = {
   importConfirm: (b) => call("/import/confirm", { method: "POST", body: b }),
   importHistory: () => call("/import/history"),
   versions: () => call("/datasets/versions"),
-  trainingValidate: (task, version_id) => call(`/training/validate${qs({ task, version_id })}`),
-  trainingStart: (b) => call("/training/start", { method: "POST", body: b }),
-  trainingStatus: () => call("/training/status"),
   models: (task) => call(`/models${qs({ task })}`),
   activate: (id) => call(`/models/${id}/activate`, { method: "POST" }),
   predict: (task, inputs) => call("/predict", { method: "POST", body: { task, inputs } }),

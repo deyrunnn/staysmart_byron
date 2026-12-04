@@ -34,16 +34,24 @@ export default function SmartPricing() {
         <PredictForm task="price" cov={cov.data} />
       </Section>
 
-      <Section title="About the price model" sub="How far you can trust the estimates.">
+      <Section title="About the price model" sub="Active pre-trained pricing pipeline.">
         {!mod.data ? <Loading error={mod.error} /> : !active ? (
-          <Notice tone="warn" title="No active price model" action={<button className="btn-ghost btn-sm" onClick={() => go("training")}>Open Model Training</button>}>Train a price model and activate it in Model Performance before running estimates.</Notice>
+          <Notice tone="warn" title="No active price model" action={<button className="btn-ghost btn-sm" onClick={() => go("performance")}>Open Model Performance</button>}>Activate a price model in Model Performance before running estimates.</Notice>
         ) : (
-          <Card title={`${active.algorithm} v${active.version}`} sub={`Dataset ${active.dataset_version} · trained ${when(active.trained_at)}`} right={<Badge tone="green">Active</Badge>}>
-            <div className="grid sm:grid-cols-3 gap-3">
-              <Metric name="MAE" value={money(active.metrics.mae)} help="Typical miss, in dollars per night." />
-              <Metric name="RMSE" value={money(active.metrics.rmse)} help="Like MAE but punishes big misses more." />
-              <Metric name="R squared" value={active.metrics.r2.toFixed(2)} help="Share of price differences explained. 1 is perfect, 0 is no better than the average." />
-            </div>
+          <Card title={`${active.algorithm} v${active.version}`} sub={`Pre-trained artifact · loaded ${when(active.trained_at)}`} right={<Badge tone="green">Active</Badge>}>
+            {active.metrics?.mae != null ? (
+              <div className="grid sm:grid-cols-3 gap-3">
+                <Metric name="MAE" value={money(active.metrics.mae)} help="Typical miss, in dollars per night." />
+                <Metric name="RMSE" value={money(active.metrics.rmse)} help="Like MAE but punishes big misses more." />
+                <Metric name="R squared" value={active.metrics.r2.toFixed(2)} help="Share of price differences explained. 1 is perfect, 0 is no better than the average." />
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-3 gap-3">
+                <Metric name="Numeric features" value={active.config?.num_cols?.length ?? 23} help="Numeric inputs used by this pipeline." />
+                <Metric name="Categorical features" value={active.config?.cat_cols?.length ?? 3} help="Council, property type, and room type." />
+                <Metric name="scikit-learn" value={active.config?.sklearn_version || "1.9.1"} help="Pipeline artifact version." />
+              </div>
+            )}
           </Card>
         )}
       </Section>
