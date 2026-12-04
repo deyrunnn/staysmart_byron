@@ -14,8 +14,15 @@ from pydantic import BaseModel, Field
 import db, ml, analytics, importer, bookings
 from analytics import clean
 
-_cors_env = os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-_allow_origins = ["*"] if _cors_env.strip() == "*" else [o.strip() for o in _cors_env.split(",") if o.strip()]
+_default_origins = [
+    "https://staysmart-byron.vercel.app",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_cors_env = os.environ.get("CORS_ORIGINS", "")
+_env_origins = [o.strip().rstrip("/") for o in _cors_env.split(",") if o.strip()]
+_allow_all = "*" in _env_origins
+_allow_origins = ["*"] if _allow_all else list(dict.fromkeys(_default_origins + _env_origins))
 
 app = FastAPI(
     title="StaySmart Byron API",
@@ -23,26 +30,6 @@ app = FastAPI(
         "logs": False,
     },
 )
-_default_origins = [
-    "https://staysmart-byron.vercel.app",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-_cors_env = os.environ.get("CORS_ORIGINS", "")
-_env_origins = [o.strip().rstrip("/") for o in _cors_env.split(",") if o.strip()]
-_allow_all = "*" in _env_origins
-_allow_origins = ["*"] if _allow_all else list(dict.fromkeys(_default_origins + _env_origins))
-
-_default_origins = [
-    "https://staysmart-byron.vercel.app",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-_cors_env = os.environ.get("CORS_ORIGINS", "")
-_env_origins = [o.strip().rstrip("/") for o in _cors_env.split(",") if o.strip()]
-_allow_all = "*" in _env_origins
-_allow_origins = ["*"] if _allow_all else list(dict.fromkeys(_default_origins + _env_origins))
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allow_origins,
@@ -50,12 +37,7 @@ app.add_middleware(
     allow_credentials=not _allow_all,
     allow_methods=["*"],
     allow_headers=["*"],
-)?\.vercel\.app$",
-    allow_credentials=not _allow_all,
-    allow_methods=["*"],
-    allow_headers=["*"],
 )
-
 
 @app.on_event("startup")
 def startup():
