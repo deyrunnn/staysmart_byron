@@ -23,8 +23,24 @@ app = FastAPI(
         "logs": False,
     },
 )
-app.add_middleware(CORSMiddleware, allow_origins=_allow_origins,
-                   allow_methods=["*"], allow_headers=["*"])
+_default_origins = [
+    "https://staysmart-byron.vercel.app",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_cors_env = os.environ.get("CORS_ORIGINS", "")
+_env_origins = [o.strip().rstrip("/") for o in _cors_env.split(",") if o.strip()]
+_allow_all = "*" in _env_origins
+_allow_origins = ["*"] if _allow_all else list(dict.fromkeys(_default_origins + _env_origins))
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allow_origins,
+    allow_origin_regex=None if _allow_all else r"^https://staysmart-byron(-[a-z0-9-]+)?\.vercel\.app$",
+    allow_credentials=not _allow_all,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.on_event("startup")
