@@ -8,7 +8,6 @@ booking, writes to the listings table, or feeds the models.
 """
 import math
 import re
-import sqlite3
 import datetime
 
 import db
@@ -86,8 +85,8 @@ def search_listings(search="", listing_id="", limit=20):
         w, a = " WHERE listing_id=?", [n]
     elif _s(search):
         like = f"%{_s(search)}%"
-        w = (" WHERE (CAST(listing_id AS TEXT) LIKE ? OR IFNULL(name,'') LIKE ? OR neighbourhood LIKE ? "
-             "OR property_type LIKE ?)")
+        w = (" WHERE (CAST(listing_id AS TEXT) LIKE ? OR LOWER(COALESCE(name,'')) LIKE LOWER(?) "
+             "OR LOWER(neighbourhood) LIKE LOWER(?) OR LOWER(property_type) LIKE LOWER(?))")
         a = [like] * 4
     rows = db.q(f"SELECT l.listing_id, l.name, l.neighbourhood, l.property_type, l.room_type, l.accommodates "
                 f"FROM listings l JOIN (SELECT listing_id, MAX(id) mid FROM listings{w} GROUP BY listing_id LIMIT ?) m "
@@ -221,7 +220,8 @@ def next_reference(c=None):
     own = c is None
     c = c or db.conn()
     try:
-        rows = c.execute("SELECT reference FROM bookings WHERE reference LIKE ?", (prefix + "%",)).fetchall()
+        rows = c.execute(db._adapt_sql("SELECT reference FROM bookings WHERE LOWER(reference) LIKE LOWER(?)"),
+                         (prefix + "%",)).fetchall()
         used = {r["reference"].upper() for r in rows}
         nums = [int(r["reference"][len(prefix):]) for r in rows if r["reference"][len(prefix):].isdigit()]
         n = max(nums, default=0) + 1
@@ -244,7 +244,7 @@ def find_conflicts(listing_id, check_in, check_out, exclude_id=None, c=None):
         args.append(int(exclude_id))
     sql += " ORDER BY check_in"
     if c is not None:
-        return [dict(r) for r in c.execute(sql, args).fetchall()]
+        return [dict(r) for r in c.execute(db._adapt_sql(sql), args).fetchall()]
     return db.q(sql, args)
 
 
@@ -281,8 +281,8 @@ def list_bookings(search="", status="", payment_status="", source="", date_from=
                   sort="id", order="desc", page=1, page_size=10):
     w, a = [], []
     if _s(search):
-        w.append("(reference LIKE ? ESCAPE '\\' OR IFNULL(guest_name,'') LIKE ? ESCAPE '\\' "
-                 "OR IFNULL(listing_name,'') LIKE ? ESCAPE '\\')")
+        w.append("(LOWER(reference) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(guest_name,'')) LIKE LOWER(?) ESCAPE '\\' "
+                 "OR LOWER(COALESCE(listing_name,'')) LIKE LOWER(?) ESCAPE '\\')")
         a += [_like(_s(search))] * 3
     for col, val in (("status", status), ("payment_status", payment_status), ("source", source)):
         if _s(val):
@@ -311,7 +311,6 @@ def get_booking(bid):
         return None
     r = _shape(r)
     live = _listing(r["listing_ref"]) if _s(r.get("listing_ref")) else None
-    # if the listing has since been removed, fall back to the name and area saved with the booking
     r["listing"] = live or ({"listing_id": r["listing_ref"], "label": r.get("listing_name") or f"Listing #{r['listing_ref']}",
                              "name": r.get("listing_name"), "neighbourhood": r.get("neighbourhood"),
                              "removed": True} if _s(r.get("listing_ref")) else None)
@@ -320,13 +319,13 @@ def get_booking(bid):
 
 def summary():
     r = db.q("""SELECT COUNT(*) total,
-                 COALESCE(SUM(LOWER(status)='confirmed'),0) confirmed,
-                 COALESCE(SUM(LOWER(status)='completed'),0) completed,
-                 COALESCE(SUM(LOWER(status)='cancelled'),0) cancelled,
-                 COALESCE(SUM(CASE WHEN LOWER(status)!='cancelled' THEN total_amount END),0) revenue,
-                 COALESCE(SUM(CASE WHEN LOWER(status)!='cancelled' THEN amount_paid END),0) collected
+                 COALESCE(SUM(CASE WHEN LOWER(status)='confirmed' THEN 1 ELSE 0 END),0) confirmed,
+                 COALESCE(SUM(CASE WHEN LOWER(status)='completed' THEN 1 ELSE 0 END),0) completed,
+                 COALESCE(SUM(CASE WHEN LOWER(status)='cancelled' THEN 1 ELSE 0 END),0) cancelled,
+                 COALESCE(SUM(CASE WHEN LOWER(status)!='cancelled' THEN total_amount ELSE 0 END),0) revenue,
+                 COALESCE(SUM(CASE WHEN LOWER(status)!='cancelled' THEN amount_paid ELSE 0 END),0) collected
                FROM bookings""", one=True)
-    r["revenue"], r["collected"] = round(r["revenue"], 2), round(r["collected"], 2)
+    r["revenue"], r["collected"] = round(float(r["revenue"]), 2), round(float(r["collected"]), 2)
     r["outstanding"] = round(r["revenue"] - r["collected"], 2)
     r["currency"] = "AUD"
     return r
@@ -342,35 +341,35 @@ def _values(v, ref):
 
 
 def _transaction(work):
-    """Runs work(cursor) inside one write transaction. BEGIN IMMEDIATE takes the write lock up front,
-    so the overlap check and the insert cannot be split by another request."""
+    """Runs work(conn) inside one write transaction."""
     c = db.conn()
-    c.isolation_level = None
     try:
-        c.execute("BEGIN IMMEDIATE")
+        if not db.is_pg():
+            c.isolation_level = None
+            c.execute("BEGIN IMMEDIATE")
         result = work(c)
-        c.execute("COMMIT")
+        c.commit()
         return result
     except BookingError:
-        c.execute("ROLLBACK")
+        c.rollback()
         raise
-    except sqlite3.IntegrityError as e:
-        c.execute("ROLLBACK")
+    except db.IntegrityError as e:
+        c.rollback()
         if "reference" in str(e).lower():
             raise BookingError(409, "This booking reference is already in use.", {"reference": "This booking reference is already in use."})
         raise BookingError(422, f"The database rejected this booking: {e}")
     except Exception:
-        c.execute("ROLLBACK")
+        c.rollback()
         raise
     finally:
         c.close()
 
 
 def _ref_taken(c, ref, exclude_id=None):
-    sql, a = "SELECT id FROM bookings WHERE reference=? COLLATE NOCASE", [ref]
+    sql, a = "SELECT id FROM bookings WHERE LOWER(reference)=LOWER(?)", [ref]
     if exclude_id:
         sql, a = sql + " AND id != ?", a + [exclude_id]
-    return c.execute(sql, a).fetchone() is not None
+    return c.execute(db._adapt_sql(sql), a).fetchone() is not None
 
 
 def _check_overlap(c, v, exclude_id, allow):
@@ -394,8 +393,12 @@ def create(p, allow_overlap=False):
             raise BookingError(409, "This booking reference is already in use.", {"reference": "This booking reference is already in use."})
         _check_overlap(c, v, None, allow_overlap)
         now = db.now()
-        cur = c.execute(f"INSERT INTO bookings({COLS},created_at,updated_at) VALUES({','.join('?' * 18)},?,?)",
-                        _values(v, ref) + (now, now))
+        sql = f"INSERT INTO bookings({COLS},created_at,updated_at) VALUES({','.join('?' * 18)},?,?)"
+        args = _values(v, ref) + (now, now)
+        if db.is_pg():
+            row = c.execute(db._adapt_sql(sql + " RETURNING id"), args).fetchone()
+            return row["id"]
+        cur = c.execute(sql, args)
         return cur.lastrowid
 
     return get_booking(_transaction(work))
@@ -405,7 +408,7 @@ def update(bid, p, allow_overlap=False):
     v = validate(p)
 
     def work(c):
-        old = c.execute("SELECT reference FROM bookings WHERE id=?", (bid,)).fetchone()
+        old = c.execute(db._adapt_sql("SELECT reference FROM bookings WHERE id=?"), (bid,)).fetchone()
         if not old:
             raise BookingError(404, "Booking not found. It may have been deleted already.")
         ref = v["reference"] or old["reference"]
@@ -413,7 +416,7 @@ def update(bid, p, allow_overlap=False):
             raise BookingError(409, "This booking reference is already in use.", {"reference": "This booking reference is already in use."})
         _check_overlap(c, v, bid, allow_overlap)
         sets = ",".join(f"{col}=?" for col in COLS.split(","))
-        c.execute(f"UPDATE bookings SET {sets},updated_at=? WHERE id=?", _values(v, ref) + (db.now(), bid))
+        c.execute(db._adapt_sql(f"UPDATE bookings SET {sets},updated_at=? WHERE id=?"), _values(v, ref) + (db.now(), bid))
         return bid
 
     return get_booking(_transaction(work))
@@ -421,9 +424,9 @@ def update(bid, p, allow_overlap=False):
 
 def delete(bid):
     def work(c):
-        if not c.execute("SELECT id FROM bookings WHERE id=?", (bid,)).fetchone():
+        if not c.execute(db._adapt_sql("SELECT id FROM bookings WHERE id=?"), (bid,)).fetchone():
             raise BookingError(404, "Booking not found. It may have been deleted already.")
-        c.execute("DELETE FROM bookings WHERE id=?", (bid,))
+        c.execute(db._adapt_sql("DELETE FROM bookings WHERE id=?"), (bid,))
         return True
 
     return _transaction(work)

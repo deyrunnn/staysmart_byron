@@ -88,9 +88,9 @@ def process(text, mapping, default_month=None):
     # duplicates: inside the file, and against rows already stored
     snap_key = d["snapshot"].fillna("")
     in_file = d["listing_id"].notna() & d.assign(k=snap_key).duplicated(subset=["listing_id", "k"], keep="first")
-    existing = db.df("SELECT listing_id, IFNULL(snapshot,'') k FROM listings")
-    ex = set(zip(existing["listing_id"], existing["k"]))
-    in_db = pd.Series([(lid, k) in ex if pd.notna(lid) else False for lid, k in zip(d["listing_id"], snap_key)], index=d.index)
+    existing = db.df("SELECT listing_id, COALESCE(snapshot,'') k FROM listings")
+    ex = set(zip(existing["listing_id"], existing["k"])) if not existing.empty else set()
+    in_db = pd.Series([(int(lid), k) in ex if pd.notna(lid) else False for lid, k in zip(d["listing_id"], snap_key)], index=d.index)
     dup = in_file | in_db
     bad = pd.Series([bool(r) for r in reasons], index=d.index)
     accepted = d[~bad & ~dup].copy()
@@ -126,6 +126,7 @@ def save(accepted, report, filename, user_id):
                   db.js(report["rejected_rows"]), db.now()))
     used = set()
     rows = []
+    ts = db.now()
     for _, r in accepted.iterrows():
         lid = r["listing_id"]
         if pd.isna(lid):
@@ -140,12 +141,9 @@ def save(accepted, report, filename, user_id):
                      r["neighbourhood"], r["property_type"], r["room_type"], int(r["accommodates"]),
                      v("bedrooms"), v("bathrooms"), v("amenities_count", True), r["host_is_superhost"],
                      v("number_of_reviews", True), v("availability_365", True), v("minimum_nights"), v("price"),
-                     "import", vid, imp, db.now(), db.now()))
-    c = db.conn()
-    c.executemany("INSERT INTO listings(listing_id,name,snapshot,season,neighbourhood,property_type,room_type,"
-                  "accommodates,bedrooms,bathrooms,amenities_count,host_is_superhost,number_of_reviews,availability_365,"
-                  "minimum_nights,price,source,dataset_version_id,import_id,created_at,updated_at) "
-                  "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-    c.commit()
-    c.close()
+                     "import", vid, imp, ts, ts))
+    db.exec_many("INSERT INTO listings(listing_id,name,snapshot,season,neighbourhood,property_type,room_type,"
+                 "accommodates,bedrooms,bathrooms,amenities_count,host_is_superhost,number_of_reviews,availability_365,"
+                 "minimum_nights,price,source,dataset_version_id,import_id,created_at,updated_at) "
+                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     return imp, vid
