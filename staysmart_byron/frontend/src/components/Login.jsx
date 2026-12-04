@@ -34,7 +34,7 @@ export default function Login({ onLogin }) {
             <img
               src="/logo.png"
               alt="StaySmart Byron"
-              className="h-11 w-11 rounded-xl object-contain shrink-0"
+              className="h-20 w-20 rounded-xl object-contain shrink-0"
             />
             <div className="text-xs font-semibold tracking-[0.16em] uppercase leading-snug">Northern Rivers<br className="sm:hidden" /> <span className="hidden sm:inline">· </span>New South Wales</div>
           </div>

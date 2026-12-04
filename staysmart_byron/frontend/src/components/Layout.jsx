@@ -66,7 +66,7 @@ export default function Layout({ page, go, user, onSignOut, children }) {
           ${open ? "translate-x-0 visible shadow-glass" : "-translate-x-full invisible"}`}>
         <div className="flex items-center justify-between gap-2 pl-3.5 pr-2.5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4 shrink-0">
           <a href="#overview" onClick={(e) => { e.preventDefault(); go("overview"); }} className="flex items-center gap-2.5 min-w-0 flex-1 rounded-lg">
-            <img src="/logo.png" alt="StaySmart Byron" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+            <img src="/logo.png" alt="StaySmart Byron" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
             <div className="min-w-0 flex-1">
               <div className="font-bold text-base leading-tight truncate">StaySmart Byron</div>
               <div className="text-[11px] text-white/70 mt-0.5 leading-tight truncate">Smarter Decisions. Greater Stays</div>
@@ -114,7 +114,7 @@ export default function Layout({ page, go, user, onSignOut, children }) {
               <div className="text-[11px] font-semibold uppercase tracking-wider text-forest-700 leading-none truncate">{groupOf(page)}</div>
               <div className="font-semibold text-ink truncate leading-tight mt-0.5">{LABELS[page]}</div>
             </div>
-            <img src="/logo.png" alt="StaySmart Byron" className="h-9 w-9 mr-1 rounded-lg object-cover shrink-0" />
+            <img src="/logo.png" alt="StaySmart Byron" className="h-11 w-11 mr-1 rounded-lg object-cover shrink-0" />
           </div>
         </header>
         <main ref={main} id="main" tabIndex={-1} className="flex-1 min-w-0 outline-none">
