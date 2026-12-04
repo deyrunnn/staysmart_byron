@@ -1,23 +1,129 @@
-"""SQLite layer for StaySmart Byron.
+"""Database layer for StaySmart Byron.
 
-Uses Python's built-in sqlite3, so there is nothing extra to install.
-Everything the app stores lives in one file: backend/data/staysmart.db
+Uses PostgreSQL (via DATABASE_URL, e.g. Neon / Supabase / Render Postgres) when configured,
+and falls back to local SQLite (backend/data/staysmart.db) when DATABASE_URL is unset.
 """
-import os, json, sqlite3, hashlib, secrets, datetime
+import os
+import json
+import queue
+import sqlite3
+import hashlib
+import secrets
+import datetime
+from urllib.parse import urlparse
 import pandas as pd
+import psycopg
+from psycopg.rows import dict_row
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("STAYSMART_DB", os.path.join(BASE, "data", "staysmart.db"))
 CSV_PATH = os.path.join(BASE, "data", "airbnb_listings.csv")
 
-MONTH_KEYS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-MONTH_NAMES = dict(zip(MONTH_KEYS, ["January", "February", "March", "April", "May", "June", "July",
-                                    "August", "September", "October", "November", "December"]))
-# Southern Hemisphere seasons
-SEASON_OF = {"dec": "Summer", "jan": "Summer", "feb": "Summer", "mar": "Autumn", "apr": "Autumn", "may": "Autumn",
-             "jun": "Winter", "jul": "Winter", "aug": "Winter", "sep": "Spring", "oct": "Spring", "nov": "Spring"}
 
-SCHEMA = """
+def _load_dotenv():
+    env_path = os.path.join(BASE, ".env")
+    if not os.path.exists(env_path):
+        return
+    with open(env_path, "r", encoding="utf-8") as f:
+        for line in f:
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            k, v = k.strip(), v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+
+
+_load_dotenv()
+
+DB_PATH = os.environ.get("STAYSMART_DB", os.path.join(BASE, "data", "staysmart.db"))
+
+MONTH_KEYS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+MONTH_NAMES = dict(zip(MONTH_KEYS, [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]))
+# Southern Hemisphere seasons
+SEASON_OF = {
+    "dec": "Summer", "jan": "Summer", "feb": "Summer",
+    "mar": "Autumn", "apr": "Autumn", "may": "Autumn",
+    "jun": "Winter", "jul": "Winter", "aug": "Winter",
+    "sep": "Spring", "oct": "Spring", "nov": "Spring",
+}
+
+IntegrityError = (sqlite3.IntegrityError, psycopg.IntegrityError)
+
+
+def database_url():
+    return os.environ.get("DATABASE_URL", "").strip()
+
+
+def is_pg():
+    return bool(database_url())
+
+
+def db_info():
+    if is_pg():
+        parsed = urlparse(database_url())
+        name = (parsed.path or "").lstrip("/") or "postgresql"
+        return {"database": "PostgreSQL", "db_name": name}
+    size_mb = round(os.path.getsize(DB_PATH) / 1e6, 2) if os.path.exists(DB_PATH) else 0.0
+    return {"database": "SQLite", "db_file": os.path.basename(DB_PATH), "db_size_mb": size_mb}
+
+
+PG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+  password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dataset_versions(
+  id SERIAL PRIMARY KEY, label TEXT NOT NULL, note TEXT, revision INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS imports(
+  id SERIAL PRIMARY KEY, filename TEXT, version_id INTEGER REFERENCES dataset_versions(id),
+  user_id INTEGER REFERENCES users(id), uploaded INTEGER, accepted INTEGER, rejected INTEGER, duplicates INTEGER,
+  missing_json TEXT, warnings_json TEXT, report_json TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS listings(
+  id SERIAL PRIMARY KEY, listing_id BIGINT NOT NULL, name TEXT, snapshot TEXT, season TEXT,
+  neighbourhood TEXT NOT NULL, property_type TEXT NOT NULL, room_type TEXT NOT NULL,
+  accommodates INTEGER NOT NULL CHECK(accommodates >= 1), bedrooms DOUBLE PRECISION, bathrooms DOUBLE PRECISION,
+  amenities_count INTEGER, host_is_superhost TEXT, number_of_reviews INTEGER,
+  availability_365 INTEGER CHECK(availability_365 BETWEEN 0 AND 365),
+  minimum_nights DOUBLE PRECISION, price DOUBLE PRECISION,
+  source TEXT NOT NULL CHECK(source IN ('original','manual','import')),
+  dataset_version_id INTEGER REFERENCES dataset_versions(id), import_id INTEGER REFERENCES imports(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_listing_snap ON listings(listing_id, COALESCE(snapshot,''));
+CREATE INDEX IF NOT EXISTS ix_listing_neigh ON listings(neighbourhood);
+CREATE TABLE IF NOT EXISTS model_runs(
+  id SERIAL PRIMARY KEY, task TEXT NOT NULL, version INTEGER NOT NULL, algorithm TEXT,
+  dataset_version_id INTEGER REFERENCES dataset_versions(id), n_train INTEGER, n_test INTEGER,
+  config_json TEXT, metrics_json TEXT, baseline_json TEXT, comparison_json TEXT, importance_json TEXT,
+  confusion_json TEXT, checks_json TEXT, coverage_json TEXT, status TEXT NOT NULL DEFAULT 'candidate',
+  artifact_path TEXT, user_id INTEGER REFERENCES users(id), trained_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS predictions(
+  id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id), task TEXT NOT NULL,
+  input_json TEXT, result_json TEXT, model_run_id INTEGER REFERENCES model_runs(id),
+  status TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bookings(
+  id SERIAL PRIMARY KEY, reference TEXT NOT NULL, listing_ref TEXT, check_in TEXT NOT NULL,
+  check_out TEXT NOT NULL, nights INTEGER, status TEXT NOT NULL, source TEXT, created_at TEXT NOT NULL,
+  guest_name TEXT, guest_email TEXT, guest_contact TEXT,
+  guest_count INTEGER CHECK(guest_count IS NULL OR guest_count >= 1),
+  listing_name TEXT, neighbourhood TEXT, source_note TEXT,
+  total_amount DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK(total_amount >= 0),
+  amount_paid DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK(amount_paid >= 0),
+  payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid','partial','paid')),
+  notes TEXT, updated_at TEXT,
+  CHECK(check_out > check_in),
+  CHECK(amount_paid <= total_amount));
+CREATE UNIQUE INDEX IF NOT EXISTS ux_booking_reference ON bookings(LOWER(reference));
+CREATE INDEX IF NOT EXISTS ix_booking_listing ON bookings(listing_ref, check_in, check_out);
+CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
   password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at TEXT NOT NULL);
@@ -39,7 +145,7 @@ CREATE TABLE IF NOT EXISTS listings(
   source TEXT NOT NULL CHECK(source IN ('original','manual','import')),
   dataset_version_id INTEGER REFERENCES dataset_versions(id), import_id INTEGER REFERENCES imports(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_listing_snap ON listings(listing_id, IFNULL(snapshot,''));
+CREATE UNIQUE INDEX IF NOT EXISTS ux_listing_snap ON listings(listing_id, COALESCE(snapshot,''));
 CREATE INDEX IF NOT EXISTS ix_listing_neigh ON listings(neighbourhood);
 CREATE TABLE IF NOT EXISTS model_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, version INTEGER NOT NULL, algorithm TEXT,
@@ -62,7 +168,49 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+def _adapt_sql(sql):
+    return sql.replace("?", "%s") if is_pg() else sql
+
+
+_pg_pool = queue.LifoQueue(maxsize=10)
+
+
+class _PooledPgConn:
+    def __init__(self, raw):
+        self._raw = raw
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+    def close(self):
+        if self._raw is None:
+            return
+        try:
+            if self._raw.closed:
+                return
+            if self._raw.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                self._raw.rollback()
+            _pg_pool.put_nowait(self._raw)
+        except Exception:
+            try:
+                self._raw.close()
+            except Exception:
+                pass
+        finally:
+            self._raw = None
+
+
 def conn():
+    if is_pg():
+        while True:
+            try:
+                raw = _pg_pool.get_nowait()
+            except queue.Empty:
+                raw = psycopg.connect(database_url(), row_factory=dict_row)
+                break
+            if not raw.closed:
+                break
+        return _PooledPgConn(raw)
     c = sqlite3.connect(DB_PATH, check_same_thread=False)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON")
@@ -73,29 +221,50 @@ def q(sql, args=(), one=False):
     """Run a SELECT and return a list of dicts (or one dict)."""
     c = conn()
     try:
-        rows = [dict(r) for r in c.execute(sql, args).fetchall()]
+        cur = c.execute(_adapt_sql(sql), args)
+        rows = [dict(r) for r in cur.fetchall()]
     finally:
         c.close()
     return (rows[0] if rows else None) if one else rows
 
 
 def run(sql, args=()):
-    """Run an INSERT/UPDATE/DELETE and return the new row id."""
+    """Run an INSERT/UPDATE/DELETE and return the new row id (for INSERTs)."""
     c = conn()
     try:
-        cur = c.execute(sql, args)
+        adapted = _adapt_sql(sql)
+        if is_pg():
+            upper = adapted.lstrip().upper()
+            has_id = not any(t in upper for t in ("INTO SESSIONS", "INTO APP_SETTINGS"))
+            if upper.startswith("INSERT") and has_id and "RETURNING" not in upper and "ON CONFLICT" not in upper:
+                cur = c.execute(adapted + " RETURNING id", args)
+                row = cur.fetchone()
+                c.commit()
+                return row["id"] if row else None
+            c.execute(adapted, args)
+            c.commit()
+            return None
+        cur = c.execute(adapted, args)
         c.commit()
         return cur.lastrowid
     finally:
         c.close()
 
 
-def df(sql, args=()):
+def exec_many(sql, rows):
+    if not rows:
+        return
     c = conn()
     try:
-        return pd.read_sql_query(sql, c, params=args)
+        cur = c.cursor()
+        cur.executemany(_adapt_sql(sql), rows)
+        c.commit()
     finally:
         c.close()
+
+
+def df(sql, args=()):
+    return pd.DataFrame(q(sql, args))
 
 
 def js(v):
@@ -158,11 +327,18 @@ def normalise_month(v):
 
 
 def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     c = conn()
-    c.executescript(SCHEMA)
-    c.commit()
-    c.close()
+    try:
+        if is_pg():
+            for stmt in [s.strip() for s in PG_SCHEMA.split(";") if s.strip()]:
+                c.execute(stmt)
+        else:
+            os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+            c.executescript(SQLITE_SCHEMA)
+        c.commit()
+    finally:
+        c.close()
+
     if not q("SELECT id FROM users LIMIT 1"):
         run("INSERT INTO users(email,name,password_hash,role,created_at) VALUES(?,?,?,?,?)",
             ("admin@staysmartbyron.com", "Admin", hash_pw("byron123"), "admin", now()))
@@ -170,12 +346,12 @@ def init_db():
         set_setting("min_price_obs", 200)
     if not q("SELECT id FROM listings LIMIT 1") and os.path.exists(CSV_PATH):
         seed_original()
-    migrate_bookings()
+    if not is_pg():
+        migrate_bookings()
+    import ml
+    ml.ensure_pretrained()
 
 
-# New booking columns. The original table only had reference, listing_ref, dates, status and source,
-# so each new column gets a default and existing rows stay valid. Names that already existed
-# (reference, listing_ref, status, source) are kept as they are.
 BOOKING_COLUMNS = [
     ("guest_name", "TEXT"),
     ("guest_email", "TEXT"),
@@ -193,15 +369,15 @@ BOOKING_COLUMNS = [
 
 
 def migrate_bookings():
-    """Add the manual-booking columns to an existing bookings table. Safe to run on every start:
-    it only adds what is missing and never deletes or rewrites existing booking rows."""
+    """Add the manual-booking columns to an existing SQLite bookings table."""
+    if is_pg():
+        return
     c = conn()
     try:
         have = {r["name"] for r in c.execute("PRAGMA table_info(bookings)").fetchall()}
         for name, ddl in BOOKING_COLUMNS:
             if name not in have:
                 c.execute(f"ALTER TABLE bookings ADD COLUMN {name} {ddl}")
-        # database-level guards, so a bad write is stopped even if it skips the API
         c.execute("""CREATE TRIGGER IF NOT EXISTS trg_booking_dates_ins BEFORE INSERT ON bookings
                      WHEN NEW.check_out <= NEW.check_in
                      BEGIN SELECT RAISE(ABORT, 'check_out must be after check_in'); END""")
@@ -214,14 +390,11 @@ def migrate_bookings():
         c.execute("""CREATE TRIGGER IF NOT EXISTS trg_booking_paid_upd BEFORE UPDATE OF amount_paid, total_amount ON bookings
                      WHEN NEW.amount_paid > NEW.total_amount
                      BEGIN SELECT RAISE(ABORT, 'amount_paid cannot exceed total_amount'); END""")
-        # references must be unique ignoring case; if old data already has duplicates we skip the
-        # index and the API check still blocks new duplicates
         try:
             c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_booking_reference ON bookings(reference COLLATE NOCASE)")
         except sqlite3.IntegrityError:
             pass
         c.execute("CREATE INDEX IF NOT EXISTS ix_booking_listing ON bookings(listing_ref, check_in, check_out)")
-        # old rows that point at a real listing get its name and area copied in, so search works for them too
         c.execute("""UPDATE bookings SET
             listing_name=(SELECT COALESCE(NULLIF(l.name,''), l.property_type||' in '||l.neighbourhood||' #'||l.listing_id)
                           FROM listings l WHERE l.listing_id=CAST(bookings.listing_ref AS INTEGER) ORDER BY l.id DESC LIMIT 1),
@@ -241,14 +414,27 @@ def seed_original():
     vid = new_version("v1", "Original Northern Rivers Airbnb dataset (March, June, September and December snapshots)")
     d["season"] = d["snapshot"].map(SEASON_OF)
     d["source"], d["dataset_version_id"], d["created_at"], d["updated_at"] = "original", vid, now(), now()
-    cols = ["listing_id", "snapshot", "season", "neighbourhood", "property_type", "room_type", "accommodates",
-            "bedrooms", "bathrooms", "amenities_count", "host_is_superhost", "number_of_reviews", "availability_365",
-            "minimum_nights", "price", "source", "dataset_version_id", "created_at", "updated_at"]
+    cols = [
+        "listing_id", "snapshot", "season", "neighbourhood", "property_type", "room_type", "accommodates",
+        "bedrooms", "bathrooms", "amenities_count", "host_is_superhost", "number_of_reviews", "availability_365",
+        "minimum_nights", "price", "source", "dataset_version_id", "created_at", "updated_at",
+    ]
     d = d[cols].astype(object).where(d[cols].notna(), None)
-    c = conn()
-    c.executemany(f"INSERT INTO listings({','.join(cols)}) VALUES({','.join('?' * len(cols))})", d.values.tolist())
-    c.commit()
-    c.close()
+    sql = f"INSERT INTO listings({','.join(cols)}) VALUES({','.join('?' * len(cols))})"
+    rows = d.values.tolist()
+    if is_pg():
+        # PostgreSQL COPY is ~10x faster than executemany for 24k+ rows over network
+        c = conn()
+        try:
+            with c.cursor() as cur:
+                with cur.copy(f"COPY listings({','.join(cols)}) FROM STDIN") as copy:
+                    for row in rows:
+                        copy.write_row(row)
+            c.commit()
+        finally:
+            c.close()
+    else:
+        exec_many(sql, rows)
 
 
 def next_listing_id(taken=()):

@@ -3,7 +3,7 @@
 Run from the backend folder:  uvicorn main:app --reload --port 8000
 No external APIs are called anywhere in this project.
 """
-import io, os, json, secrets, sys, threading
+import io, os, json, re, secrets, sys, threading
 from typing import Optional
 import pandas as pd
 from fastapi import FastAPI, Body, Depends, Header, HTTPException, Query
@@ -14,14 +14,17 @@ from pydantic import BaseModel, Field
 import db, ml, analytics, importer, bookings
 from analytics import clean
 
-app = FastAPI(title="StaySmart Byron API")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_origin_regex=r"https://.*\.vercel\.app",
-    allow_methods=["*"],
-    allow_headers=["*"],
+_cors_env = os.environ.get("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+_allow_origins = ["*"] if _cors_env.strip() == "*" else [o.strip() for o in _cors_env.split(",") if o.strip()]
+
+app = FastAPI(
+    title="StaySmart Byron API",
+    telemetry={
+        "logs": False,
+    },
 )
+app.add_middleware(CORSMiddleware, allow_origins=_allow_origins,
+                   allow_methods=["*"], allow_headers=["*"])
 
 
 @app.on_event("startup")
@@ -108,17 +111,17 @@ def change_password(b: Password, u=Depends(user)):
 
 @app.post("/api/auth/logout")
 def logout(authorization: Optional[str] = Header(None)):
-    db.run("DELETE FROM sessions WHERE token=?", ((authorization or "").replace("Bearer ", ""),))
+    db.run("DELETE FROM sessions WHERE token=?", ((authorization or "").replace("Bearer ", "").strip(),))
     return {"ok": True}
 
 
 # ------------------------------------------------------------------ meta + overview
 @app.get("/api/meta")
 def meta(u=Depends(user)):
-    d = db.df("SELECT neighbourhood, property_type, room_type FROM listings")
-    return {"neighbourhoods": sorted(d["neighbourhood"].unique().tolist()),
-            "property_types": sorted(d["property_type"].unique().tolist()),
-            "room_types": sorted(d["room_type"].unique().tolist()),
+    d = ml.load()
+    return {"neighbourhoods": sorted(d["neighbourhood"].dropna().unique().tolist()) if not d.empty else [],
+            "property_types": sorted(d["property_type"].dropna().unique().tolist()) if not d.empty else [],
+            "room_types": sorted(d["room_type"].dropna().unique().tolist()) if not d.empty else [],
             "months": [{"key": k, "name": db.MONTH_NAMES[k], "season": db.SEASON_OF[k]} for k in db.MONTH_KEYS],
             "version": db.current_version(), "limitation": ml.LIMITATION_NOTE, "december_message": ml.DEC_MESSAGE}
 
@@ -186,7 +189,8 @@ def where(neighbourhood="", room_type="", source="", snapshot="", search="", pri
             w.append(f"{col}=?")
             a.append(val)
     if search:
-        w.append("(CAST(listing_id AS TEXT) LIKE ? OR IFNULL(name,'') LIKE ? OR property_type LIKE ? OR neighbourhood LIKE ?)")
+        w.append("(CAST(listing_id AS TEXT) LIKE ? OR LOWER(COALESCE(name,'')) LIKE LOWER(?) "
+                 "OR LOWER(property_type) LIKE LOWER(?) OR LOWER(neighbourhood) LIKE LOWER(?))")
         a += [f"%{search}%"] * 4
     if price_min:
         w.append("price>=?")
@@ -204,7 +208,7 @@ def list_listings(neighbourhood: str = "", room_type: str = "", source: str = ""
     sort = sort if sort in SORTABLE else "id"
     order = "ASC" if order.lower() == "asc" else "DESC"
     w, a = where(neighbourhood, room_type, source, snapshot, search, price_min, price_max)
-    total = (db.q(f"SELECT COUNT(*) n FROM listings{w}", a, one=True) or {}).get("n", 0)
+    total = db.q(f"SELECT COUNT(*) n FROM listings{w}", a, one=True)["n"]
     rows = db.q(f"SELECT id,{','.join(COLS)},source,dataset_version_id,created_at FROM listings{w} "
                 f"ORDER BY {sort} {order} LIMIT ? OFFSET ?", a + [page_size, (page - 1) * page_size])
     for r in rows:
@@ -218,6 +222,8 @@ def export_listings(neighbourhood: str = "", room_type: str = "", source: str = 
                     price_min: str = "", price_max: str = "", u=Depends(user)):
     w, a = where(neighbourhood, room_type, source, snapshot, search, price_min, price_max)
     d = db.df(f"SELECT {','.join(COLS)},source,dataset_version_id FROM listings{w}", a)
+    if d.empty:
+        d = pd.DataFrame(columns=COLS + ["source", "dataset_version_id"])
     return Response(d.to_csv(index=False), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=master_dataset.csv"})
 
@@ -244,7 +250,7 @@ def _values(b: ListingIn):
 def add_listing(b: ListingIn, u=Depends(user)):
     snap = _values(b)
     lid = b.listing_id or db.next_listing_id()
-    if db.q("SELECT id FROM listings WHERE listing_id=? AND IFNULL(snapshot,'')=?", (lid, snap or ""), one=True):
+    if db.q("SELECT id FROM listings WHERE listing_id=? AND COALESCE(snapshot,'')=?", (lid, snap or ""), one=True):
         raise HTTPException(409, "A record with this listing ID and month already exists.")
     v = db.current_version()
     rid = db.run("INSERT INTO listings(listing_id,name,snapshot,season,neighbourhood,property_type,room_type,accommodates,"
@@ -417,71 +423,25 @@ def versions(u=Depends(user)):
                 "FROM dataset_versions v ORDER BY v.id DESC")
 
 
-# ------------------------------------------------------------------ training + models
-JOB = {"running": False, "messages": [], "error": None, "run_ids": []}
-
-
-@app.get("/api/training/validate")
-def training_validate(task: str, version_id: Optional[int] = None, u=Depends(admin)):
-    if task not in ml.TASKS:
-        raise HTTPException(404, "Unknown task.")
-    return clean(ml.validate(task, version_id))
-
-
-class TrainIn(BaseModel):
-    task: str
-    version_id: Optional[int] = None
-    algorithms: Optional[list] = None
-    test_size: float = Field(default=0.2, ge=0.1, le=0.4)
-    seed: int = 42
-
-
-@app.post("/api/training/start")
-def training_start(b: TrainIn, u=Depends(admin)):
-    if JOB["running"]:
-        raise HTTPException(409, "A training job is already running.")
-    if b.task not in ml.TASKS:
-        raise HTTPException(404, "Unknown task.")
-    v = ml.validate(b.task, b.version_id)
-    if not v["can_train"]:
-        raise HTTPException(422, "This dataset cannot support the model: " +
-                            "; ".join(c["detail"] for c in v["checks"] if c["status"] == "fail"))
-    JOB.update(running=True, messages=[f"Starting {ml.TASKS[b.task]['title']}"], error=None, run_ids=[])
-
-    def work():
-        try:
-            cfg = {"test_size": b.test_size, "seed": b.seed}
-            if b.algorithms:
-                cfg["algorithms"] = b.algorithms
-            rid = ml.train(b.task, b.version_id, cfg, u["id"], lambda m: JOB["messages"].append(m))
-            JOB["run_ids"].append(rid)
-        except Exception as e:
-            JOB["error"] = str(e)
-        finally:
-            JOB["running"] = False
-    threading.Thread(target=work, daemon=True).start()
-    return {"started": True}
-
-
-@app.get("/api/training/status")
-def training_status(u=Depends(user)):
-    return JOB
-
-
+# ------------------------------------------------------------------ models (pre-trained)
 def _run(r):
     for k in ("config", "metrics", "baseline", "comparison", "importance", "confusion", "checks", "coverage"):
         r[k] = json.loads(r.pop(k + "_json") or "null")
     r.pop("artifact_path", None)
-    r["title"] = ml.TASKS[r["task"]]["title"]
+    r["title"] = ml.TASKS.get(r["task"], {}).get("title", r["task"])
+    if r.get("config") and r["config"].get("info_file"):
+        r["info"] = ml._load_info(r["config"]["info_file"])
     return r
 
 
 @app.get("/api/models")
 def models(task: str = "", u=Depends(user)):
+    ml.ensure_pretrained()
     rows = db.q("SELECT r.*, v.label dataset_version FROM model_runs r LEFT JOIN dataset_versions v "
                 "ON v.id=r.dataset_version_id" + (" WHERE r.task=?" if task else "") + " ORDER BY r.id DESC",
                 (task,) if task else ())
-    return {"runs": [_run(r) for r in rows], "tasks": {k: v["title"] for k, v in ml.TASKS.items()},
+    return {"runs": [_run(r) for r in rows if r["task"] in ml.TASKS],
+            "tasks": {k: v["title"] for k, v in ml.TASKS.items()},
             "limitation": ml.LIMITATION_NOTE}
 
 
@@ -542,8 +502,7 @@ def put_settings(b: SettingsIn, u=Depends(admin)):
 @app.get("/api/system")
 def system(u=Depends(user)):
     import sklearn, fastapi
-    c = lambda t: (db.q(f"SELECT COUNT(*) n FROM {t}", one=True) or [{"n": 0}])[0]["n"]
+    c = lambda t: db.q(f"SELECT COUNT(*) n FROM {t}", one=True)["n"]
     return {"python": sys.version.split()[0], "pandas": pd.__version__, "scikit_learn": sklearn.__version__,
-            "fastapi": fastapi.__version__, "database": "SQLite", "db_file": os.path.basename(db.DB_PATH),
-            "db_size_mb": round(os.path.getsize(db.DB_PATH) / 1e6, 2),
+            "fastapi": fastapi.__version__, **db.db_info(),
             "counts": {t: c(t) for t in ("listings", "users", "imports", "model_runs", "predictions", "bookings")}}
